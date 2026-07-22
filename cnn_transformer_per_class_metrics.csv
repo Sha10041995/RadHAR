@@ -1,0 +1,7 @@
+activity,precision_%,recall_%,f1_%,support
+Boxing,84.17,72.97,78.17,714
+Jumping jacks,94.19,74.74,83.35,673
+Jumping,79.11,70.16,74.37,734
+Squats,89.63,92.28,90.94,674
+Walking,68.7,95.19,79.8,770
+Macro avg.,83.16,81.07,81.32,3565
