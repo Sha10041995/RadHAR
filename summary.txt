@@ -1,0 +1,28 @@
+DEFECT MECHANISM
+  Hypothesis: legacy grid == fast grid shifted by (+1,+1,+1),
+              with the top bin of each axis dropped entirely.
+  Exact match in 20/20 random trials (100%)
+  Predicted loss for uniform data: 15.5%
+  Observed loss (uniform):         16.6% ± 2.7
+
+SYNTHETIC (90 configs)
+  Point loss: mean 19.0%, min 11.5%, max 32.0%, sd 5.1
+    N=   25:  25.3% ± 4.5
+    N=   50:  22.8% ± 4.8
+    N=  100:  18.0% ± 3.9
+    N=  200:  15.9% ± 3.3
+    N=  400:  16.2% ± 1.6
+    N=  800:  15.5% ± 1.1
+  Lost points in LAST x-bin: 11.0% of all lost
+
+REAL RADHAR FRAMES (250 frames)
+  Point loss: mean 39.0%, median 39.1%, min 11.8%, max 68.8%, sd 11.9
+  Frames losing >10%: 100.0%
+  Frames losing >25%: 84.4%
+    boxing  :  48.8% ± 9.1  (n=50)
+    jack    :  33.0% ± 8.6  (n=50)
+    jump    :  47.5% ± 7.3  (n=50)
+    squats  :  27.2% ± 7.7  (n=50)
+    walk    :  38.5% ± 10.2  (n=50)
+  Voxel cells differing per frame: mean 28.5
+  Lost points in LAST x-bin: 21.3% of all lost
