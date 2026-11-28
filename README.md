@@ -41,7 +41,7 @@ The repository re-implements the [RadHAR / MMActivity](https://github.com/nesl/R
 └── LICENSE
 ```
 
-The files at the repository root are an earlier flat upload of the same scripts and results. The maintained versions are in `src/` and `results/`.
+Earlier versions of the scripts and their raw outputs remain in the Git history. The manuscript cites commit `fbf1caa`.
 
 Large artifacts are not tracked: the raw data, the voxelized `.npy` datasets (about 28 GB each) and the checkpoints. The commands below regenerate them.
 
