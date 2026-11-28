@@ -110,16 +110,18 @@ def main():
         d = R[R.cond == k]
         if len(d):
             l5 = d.test_acc_last5 if "test_acc_last5" in d else d.test_acc
+            fin = d.test_acc_final if "test_acc_final" in d else d.test_acc
             rows.append(dict(condition=LABEL[k], n=len(d), last5_mean=l5.mean(), last5_sd=l5.std(ddof=1),
+                             final_mean=fin.mean(), final_sd=fin.std(ddof=1),
                              test_mean=d.test_acc.mean(), test_sd=d.test_acc.std(ddof=1),
                              f1_mean=d.test_macro_f1.mean(), val_mean=d.val_acc.mean(), best_epoch=d.best_epoch.mean(),
                              test_min=d.test_acc.min(), test_max=d.test_acc.max()))
     T = pd.DataFrame(rows)
     T.round(2).to_csv(res / "table_conditions.csv", index=False)
     L += ["## Summary per condition", "", "test acc = checkpoint selected on validation; last-5 = mean test accuracy over the last 5 of 30 epochs (no selection)", "",
-          "| condition | n | last-5 test acc | selected-ckpt test acc | macro-F1 | val acc | range | best epoch |", "|---|---|---|---|---|---|---|---|"]
+          "| condition | n | final-epoch test acc | last-5 test acc | selected-ckpt test acc | macro-F1 | val acc | range | best epoch |", "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        L.append(f"| {r['condition']} | {r['n']} | {r['last5_mean']:.2f} ± {r['last5_sd']:.2f} | {r['test_mean']:.2f} ± {r['test_sd']:.2f} | {r['f1_mean']:.2f} | "
+        L.append(f"| {r['condition']} | {r['n']} | {r['final_mean']:.2f} ± {r['final_sd']:.2f} | {r['last5_mean']:.2f} ± {r['last5_sd']:.2f} | {r['test_mean']:.2f} ± {r['test_sd']:.2f} | {r['f1_mean']:.2f} | "
                  f"{r['val_mean']:.2f} | {r['test_min']:.1f}–{r['test_max']:.1f} | {r['best_epoch']:.1f} |")
     L.append("")
 
@@ -201,12 +203,13 @@ def main():
 
     # ---------------- E3 ----------------
     L += ["## E3 -- architectures (equal seeds, corrected voxels, file split)", ""]
-    for a, b, col in [(a, b, c) for c in ("test_acc_last5", "test_acc") for a, b in (("baseline", "fast_file"), ("transformer", "fast_file"), ("baseline", "transformer"))]:
+    for a, b, col in [(a, b, c) for c in ("test_acc_final", "test_acc_last5", "test_acc") for a, b in (("baseline", "fast_file"), ("transformer", "fast_file"), ("baseline", "transformer"))]:
         pr = paired(R, a, b, col) if col in R else None
         if pr:
-            L.append(f"- [{'last-5' if col == 'test_acc_last5' else 'selected ckpt'}] {LABEL[b]} − {LABEL[a]}: {pr['mean']:+.2f} pp, 95% CI [{pr['ci'][0]:+.2f}, {pr['ci'][1]:+.2f}], "
+            L.append(f"- [{ {'test_acc_final': 'final epoch', 'test_acc_last5': 'last-5'}.get(col, 'selected ckpt') }] {LABEL[b]} − {LABEL[a]}: {pr['mean']:+.2f} pp, 95% CI [{pr['ci'][0]:+.2f}, {pr['ci'][1]:+.2f}], "
                      f"paired t p = {fmt_p(pr['t_p'])}, Wilcoxon p = {fmt_p(pr['w_p'])} (n = {pr['n']}).")
-    x, y = R[R.cond == "fast_file"].test_acc, R[R.cond == "transformer"].test_acc
+    sc = "test_acc_final" if "test_acc_final" in R else "test_acc"
+    x, y = R[R.cond == "fast_file"][sc], R[R.cond == "transformer"][sc]
     if len(x) >= 3 and len(y) >= 3:
         bf = stats.levene(x, y, center="median")
         L.append(f"- Spread: CNN+BiLSTM SD {x.std(ddof=1):.2f} (n={len(x)}) vs CNN+Transformer SD {y.std(ddof=1):.2f} (n={len(y)}); "
