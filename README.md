@@ -1,173 +1,117 @@
-[README.md](https://github.com/user-attachments/files/30280423/README.md)
-# Leakage-Safe Re-Evaluation of RadHAR (mmWave Radar HAR)
+# Auditing the RadHAR mmWave radar HAR benchmark
 
-Code for the paper **"A Comparative Study of Deep Learning Architectures for
-mmWave Radar-Based Human Activity Recognition: Reproducing and Extending RadHAR
-with Leakage-Safe Evaluation."**
+Code and results for the paper **"Auditing the RadHAR mmWave radar benchmark: a voxelization defect, discarded Doppler information, and recording-level evaluation."**
 
-This repository reproduces and extends the [RadHAR / MMActivity](https://github.com/nesl/RadHAR)
-benchmark under a corrected voxelization routine and a **leakage-safe, file-level
-evaluation protocol**, and reports results as **mean ± standard deviation over
-multiple random seeds**.
+The repository re-implements the [RadHAR / MMActivity](https://github.com/nesl/RadHAR) processing chain and audits it stage by stage. Each finding is backed by a controlled, paired and repeated experiment.
 
-## Key points
+## Main findings
 
-- **Voxelization fix.** The original voxelizer drops 15–45% of points per frame
-  due to a floating-point boundary error; we provide a corrected, vectorized
-  `numpy.histogramdd`-based implementation (a `legacy` mode reproduces the
-  original behavior for comparison).
-- **Leakage-safe split.** Sliding windows overlap by up to 83%; a random
-  per-window split leaks information and inflates validation accuracy above 98%.
-  We split by **source recording file**, stratified per class.
-- **Multi-seed reporting.** Single-run accuracies on this benchmark are unstable
-  (≈10-point spread across seeds even with the split fixed), so all comparisons
-  are reported as mean ± std.
+| Finding | Evidence |
+|---|---|
+| The reference voxelizer has an **off-by-one binning defect**. Every detection is written one cell too high on all three axes, and every detection in the top bin of any axis is discarded. | Over all 167,632 frames it discards **39.3 ± 11.9 %** of detections per frame, from 33.5 % (jumping jacks) to 44.0 % (walking). A vectorized emulation is bit-exact with the original loop on 400/400 random frames. |
+| The defect **lowers** accuracy. It does not inflate it. | Corrected − legacy voxels on the official split: +2.8 (HGB), +3.0 (RF, 10 seeds), +1.6 (MLP, 10 seeds) and +2.6 points (LR). For a CNN+BiLSTM the gain is **+2.0 points**, better in 9 of 10 paired seeds (p = 0.011). |
+| Voxel occupancy **discards Doppler**. | Simple per-frame point statistics that keep Doppler and intensity beat corrected voxels by **+10.5 points** under recording-level CV (25/25 folds). On the official split they reach 97.25 % with gradient boosting. |
+| **Evaluation protocol** dominates the reported numbers. | Window-level CV gives 99.9 %. Recording-level CV over all 200 recordings gives 78–89 %, with fold accuracies ranging from 64 % to 98 %. |
+| **Early stopping** on a few validation recordings makes deep-model comparisons unreliable. | With early stopping, CNN+BiLSTM varies by SD 10.8 points across seeds. With a fixed 30-epoch cosine schedule the SD drops to 2.2 points, and the test accuracy changes by 0.9 points between epochs instead of 10.1. |
 
 ## Repository structure
 
 ```
 .
 ├── src/
-│   ├── build_voxel_dataset.py        # raw .txt point clouds -> occupancy voxels (fast/legacy)
+│   ├── build_voxel_dataset.py        # raw .txt -> occupancy voxels (corrected "fast" / verbatim "legacy" loop)
 │   ├── build_voxel_dataset_multi.py  # occupancy + velocity + intensity voxels
-│   ├── merge_class_npz.py            # merge per-class arrays into a memmapped dataset
-│   ├── train_baseline_lstm.py        # flattened Bi-directional LSTM baseline
+│   ├── merge_class_npz.py            # per-class arrays -> one memory-mapped dataset
+│   ├── train_baseline_lstm.py        # flattened BiLSTM baseline
 │   ├── train_cnn_sequence.py         # CNN+BiLSTM and CNN+Transformer
-│   ├── evaluate.py                   # confusion matrix + per-class precision/recall/F1
-│   └── run_seeds.py                  # multi-seed training -> mean ± std
-├── results/                          # confusion matrices, per-class CSVs, seed summaries
+│   ├── evaluate.py, metrics_report.py, run_seeds.py, voxel_defect_experiment.py
+│   └── revision/                     # the audit experiments
+│       ├── build_legacy_dataset.py   # bit-exact vectorized emulation of the original voxelizer (with --verify)
+│       ├── run_revision.py           # resumable GPU queue: legacy vs corrected, validation split, architectures
+│       ├── analyze_revision.py       # paired t / Wilcoxon, McNemar, recording-level bootstrap, Brown-Forsythe
+│       ├── cpu_experiments.py        # lightweight learners: official split, grouped CV, selection, leaky CV
+│       ├── cpu_analyze.py            # statistics for the CPU experiments (incl. Nadeau-Bengio corrected t-test)
+│       └── make_figures_cpu.py, make_fig_e2.py, make_fig_e1_deep.py
+├── results/
+│   ├── summary/                      # run tables (CSV) and analysis reports (Markdown)
+│   └── raw_runs.zip                  # per-run test predictions, per-epoch curves and logs
+├── run_gpu_revision.bat              # Windows: build legacy datasets + run the GPU queue
+├── run_gpu_revision_v2.bat
 ├── requirements.txt
-├── LICENSE
-└── README.md
+└── LICENSE
 ```
 
-Large artifacts (raw data, voxelized `.npy` files, and model checkpoints) are
-**not** tracked; see below for how to regenerate them.
+The files at the repository root are an earlier flat upload of the same scripts and results. The maintained versions are in `src/` and `results/`.
+
+Large artifacts are not tracked: the raw data, the voxelized `.npy` datasets (about 28 GB each) and the checkpoints. The commands below regenerate them.
 
 ## Setup
 
-Tested with Python 3.11, PyTorch 2.6 (CUDA 12.4) on an NVIDIA RTX 3060.
+Tested with Python 3.11, PyTorch 2.6 (CUDA 12.4) on an NVIDIA RTX 3060 Laptop GPU.
 
 ```bash
 conda create -n radhar2 python=3.11 -y
 conda activate radhar2
-
-# Install PyTorch with the CUDA build matching your machine (see pytorch.org):
 pip install torch --index-url https://download.pytorch.org/whl/cu124
-
-# Remaining dependencies:
 pip install -r requirements.txt
 ```
 
 ## Data
 
-This repository does **not** redistribute the dataset. Download the raw RadHAR /
-MMActivity point clouds from the original release
-(<https://github.com/nesl/RadHAR>) and place them as:
+The dataset is not redistributed here. Download the raw RadHAR / MMActivity point clouds from <https://github.com/nesl/RadHAR> and place them as:
 
 ```
-Data/
-├── Train/{boxing,jack,jump,squats,walk}/*.txt
-└── Test/{boxing,jack,jump,squats,walk}/*.txt
+Data/Train/{boxing,jack,jump,squats,walk}/*.txt
+Data/Test/{boxing,jack,jump,squats,walk}/*.txt
 ```
 
-> The RadHAR dataset was collected by Singh et al. (2019) from two participants
-> using a TI IWR1443BOOST radar. Please cite their work if you use the data.
+Please cite Singh et al. (2019) if you use the data.
 
-## Reproducing the results
+## Reproducing the audit
 
-Run the commands below from the `src/` directory.
+Run all commands from the repository root.
 
-**1. Build voxel datasets**
+**1. Voxel datasets** (corrected and legacy):
 
 ```bash
-# Occupancy-only
-python build_voxel_dataset.py --data-dir ../Data/Train --out-dir ../extracted/train --mode fast --workers 3
-python build_voxel_dataset.py --data-dir ../Data/Test  --out-dir ../extracted/test  --mode fast --workers 3
-
-# Multi-channel (occupancy + velocity + intensity)
-python build_voxel_dataset_multi.py --data-dir ../Data/Train --out-dir ../extracted/train_multi --workers 3
-python build_voxel_dataset_multi.py --data-dir ../Data/Test  --out-dir ../extracted/test_multi  --workers 3
+python src/build_voxel_dataset.py --data-dir Data/Train --out-dir extracted/train --mode fast --workers 6
+python src/build_voxel_dataset.py --data-dir Data/Test  --out-dir extracted/test  --mode fast --workers 6
+python src/merge_class_npz.py --dir extracted/train --classes boxing jack jump squats walk
+python src/merge_class_npz.py --dir extracted/test  --classes boxing jack jump squats walk
+python src/revision/build_legacy_dataset.py --split Train --verify 200 --workers 6   # prints "200/200 frames bit-exact"
+python src/revision/build_legacy_dataset.py --split Test  --verify 200 --workers 6
 ```
 
-**2. Merge per-class arrays**
+**2. Lightweight (CPU) experiments.** These take about 1 hour on 2 cores.
 
 ```bash
-python merge_class_npz.py --dir ../extracted/train --classes boxing jack jump squats walk
-python merge_class_npz.py --dir ../extracted/test  --classes boxing jack jump squats walk
-python merge_class_npz.py --dir ../extracted/train_multi --classes boxing jack jump squats walk
-python merge_class_npz.py --dir ../extracted/test_multi  --classes boxing jack jump squats walk
+python src/revision/cpu_experiments.py --stage all
+python src/revision/cpu_analyze.py
 ```
 
-**3. Train**
+**3. Deep-learning experiments (GPU).** Each run takes about 25 minutes, and the queue resumes if interrupted.
 
 ```bash
-python train_baseline_lstm.py --train-dir ../extracted/train --test-dir ../extracted/test --epochs 30 --batch-size 16 --workers 4
-python train_cnn_sequence.py  --model cnn_lstm        --train-dir ../extracted/train --test-dir ../extracted/test
-python train_cnn_sequence.py  --model cnn_transformer --train-dir ../extracted/train --test-dir ../extracted/test
-python train_cnn_sequence.py  --model cnn_lstm        --train-dir ../extracted/train_multi --test-dir ../extracted/test_multi --checkpoint ../checkpoints/cnn_lstm_multi_best.pt
+python src/revision/run_revision.py --dry-run --tier all
+python src/revision/run_revision.py --tier 2          # 40 runs: CNN+BiLSTM legacy/corrected, CNN+Transformer, flattened BiLSTM; seeds 0-9
+python src/revision/analyze_revision.py --res results/revision_v3
 ```
 
-**4. Evaluate (confusion matrix + per-class metrics)**
+`run_revision.py` uses the fixed schedule: 30 epochs, cosine learning-rate decay, and evaluation of the final model. `--no-cosine --patience 8` reproduces the original early-stopping recipe. The validation-split comparison (file-level vs window-level, early stopping) is `--tier 3`.
 
-```bash
-python evaluate.py --model cnn_lstm        --test-dir ../extracted/test       --checkpoint ../checkpoints/cnn_lstm_best.pt
-python evaluate.py --model cnn_transformer --test-dir ../extracted/test       --checkpoint ../checkpoints/cnn_transformer_best.pt
-python evaluate.py --model cnn_lstm        --test-dir ../extracted/test_multi --checkpoint ../checkpoints/cnn_lstm_multi_best.pt --tag cnn_lstm_multi
-```
+**4. Figures:** `src/revision/make_figures_cpu.py`, `make_fig_e2.py`, `make_fig_e1_deep.py`.
 
-**5. Multi-seed (mean ± std)**
+## Results
 
-```bash
-python run_seeds.py --model cnn_lstm        --train-dir ../extracted/train --test-dir ../extracted/test --seeds 0 1 2 3 4 --fixed-split
-python run_seeds.py --model cnn_transformer --train-dir ../extracted/train --test-dir ../extracted/test --seeds 0 1 2 --fixed-split
-python run_seeds.py --model cnn_lstm        --train-dir ../extracted/train_multi --test-dir ../extracted/test_multi --seeds 0 1 2 --fixed-split --tag cnn_lstm_multi
-```
+- `results/summary/cpu_analysis.md` covers the defect statistics, the official split, recording-level CV, the validation-split experiment and leaky CV.
+- `results/summary/deep_v1_early_stopping_analysis.md` covers the deep models with the original early-stopping recipe and the file-level vs window-level validation comparison.
+- `results/summary/deep_v3_cosine_analysis.md` covers the deep models with the fixed cosine schedule.
+- `results/raw_runs.zip` holds every run's test predictions (for McNemar and the recording-level bootstrap), its per-epoch curves and its logs.
 
-## Results (test set, leakage-safe split)
+## Limitations
 
-| Model | Voxel | Test acc. (mean ± std) | Seeds |
-|---|---|---|---|
-| Bi-directional LSTM | Occupancy (flattened) | 79.6 (1 run) | 1 |
-| CNN + BiLSTM | Occupancy | 85.1 ± 3.6 | 5 |
-| CNN + Transformer | Occupancy | 82.8 ± 4.4 | 3 |
-| CNN + BiLSTM | Occ. + Vel. + Int. | 82.1 ± 2.6 | 3 |
-
-Best single CNN+BiLSTM run: 90.0%.
-
-## Citation
-
-If you use this code, please cite the paper (BibTeX to be updated on publication):
-
-```bibtex
-@article{abdukarimov2026radhar,
-  title   = {A Comparative Study of Deep Learning Architectures for mmWave Radar-Based
-             Human Activity Recognition: Reproducing and Extending RadHAR with
-             Leakage-Safe Evaluation},
-  author  = {Abdukarimov, Sherali and Gaibnazarov, Bobur and Urokov, Azimjon and
-             Makhmudov, Makhmud and Kurbonov, Shakhzod and Alimova, Zulfiya and
-             Yarmuhamedov, Alisher},
-  journal = {(under review)},
-  year    = {2026}
-}
-```
-
-Please also cite the original RadHAR dataset:
-
-```bibtex
-@inproceedings{singh2019radhar,
-  title     = {RadHAR: Human Activity Recognition from Point Clouds Generated
-               through a Millimeter-wave Radar},
-  author    = {Singh, Akash Deep and Sandha, Sandeep Singh and Garcia, Luis and
-               Srivastava, Mani},
-  booktitle = {Proceedings of the 3rd ACM Workshop on Millimeter-wave Networks
-               and Sensing Systems (mmNets)},
-  pages     = {51--56},
-  year      = {2019}
-}
-```
+RadHAR contains two participants, so all estimates describe within-subject generalization across recordings, not cross-subject generalization.
 
 ## License
 
-Code is released under the MIT License (see `LICENSE`). The RadHAR dataset is the
-property of its original authors and is subject to their terms.
+MIT, see `LICENSE`.
